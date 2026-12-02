@@ -5,6 +5,7 @@ import { storageEnabled, objectKey, putFile, storeDiscordAttachment } from './st
 import { startApi } from './api.js';
 import { sttEnabled, transcribeAttachment } from './transcribe.js';
 import { ttsEnabled, synthesize } from './speech.js';
+import { ragEnabled, parseRagCommand, askRag, formatRagReply } from './rag.js';
 
 const WATCH_CHANNEL_IDS = (process.env.WATCH_CHANNEL_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const TRIGGER_USER_IDS = (process.env.TRIGGER_USER_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -96,6 +97,34 @@ async function handleVoiceMessage(message, record, saved) {
   }
 }
 
+/** `/asuult <асуулт>`: оруулсан файлуудаас (RAG backend) хайж шууд хариулна. Claude-ийн дараалалд орохгүй. */
+async function handleRagQuestion(message, question) {
+  // Model-ийн үүсгэсэн текст @everyone зэрэг mention дуудахаас сэргийлнэ.
+  const send = (content, first = true) => {
+    const payload = { content, allowedMentions: { parse: [], repliedUser: true } };
+    return first ? message.reply(payload) : message.channel.send(payload);
+  };
+  if (!ragEnabled) {
+    await send('`/asuult` идэвхгүй байна (RAG_API_URL тохируулаагүй).');
+    return;
+  }
+  if (!question) {
+    await send('Асуултаа `/asuult`-ын ард бичнэ үү. Жишээ: `/asuult Зоригийг хэрхэн хөгжүүлэх вэ?`');
+    return;
+  }
+  await message.react('🔎').catch(() => {});
+  try {
+    const started = Date.now();
+    const result = await askRag(question);
+    const parts = chunk(formatRagReply(result));
+    for (let i = 0; i < parts.length; i++) await send(parts[i], i === 0);
+    console.log(`[rag] ${message.author.username}: ${question.slice(0, 80)} → ${result.sources?.length ?? 0} chunk (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  } catch (err) {
+    console.error('[rag] failed:', err.message);
+    await send('Уучлаарай, файлуудаас хайж хариулахад алдаа гарлаа.').catch(() => {});
+  }
+}
+
 // ---------- 1. Шинэ чат хадгалах ----------
 client.on('messageCreate', async (message) => {
   try {
@@ -128,6 +157,11 @@ client.on('messageCreate', async (message) => {
     if (!triggered) return;
 
     const prompt = stripMentions(message.content);
+    const ragQuestion = parseRagCommand(prompt);
+    if (ragQuestion !== null) {
+      await handleRagQuestion(message, ragQuestion);
+      return;
+    }
     const files = spreadsheetAttachments(message);
     if (!prompt && !files.length) {
       await message.reply('Асуултаа mention-ийн хамт бичнэ үү 🙂');
@@ -207,6 +241,7 @@ client.once('clientReady', async () => {
   console.log(`   bucket storage: ${storageEnabled ? 'on' : 'off (BUCKET_* хувьсагч тохируулаагүй)'}`);
   console.log(`   voice → text: ${sttEnabled ? `on (Claude руу дамжуулах: ${VOICE_TO_CLAUDE ? 'on' : 'off'})` : 'off (ELEVENLABS_API_KEY тохируулаагүй)'}`);
   console.log(`   text → voice: ${ttsEnabled ? 'on' : 'off'}`);
+  console.log(`   /asuult (RAG): ${ragEnabled ? 'on' : 'off (RAG_API_URL тохируулаагүй)'}`);
   for (const g of client.guilds.cache.values()) {
     const chans = g.channels.cache.filter((c) => c.isTextBased()).map((c) => `#${c.name}=${c.id}`).join(', ');
     console.log(`   in server "${g.name}" (${g.id}) text channels: ${chans}`);

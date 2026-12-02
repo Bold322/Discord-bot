@@ -11,7 +11,8 @@
     "start": "node src/bot.js",
     "bot": "node src/bot.js",
     "bridge": "node src/bridge.js",
-    "migrate": "node src/migrate.js"
+    "migrate": "node src/migrate.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1169.0",

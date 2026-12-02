@@ -1,0 +1,148 @@
+# rag-worker
+
+RAG системийн хоёр хэсэг нэг Python project-д байна. Хоёулаа ижил embedding model, ижил
+database ашигладаг тул кодоо хуваалцана.
+
+**WORKER** файлыг уншиж, chunk болгон хувааж, chunk бүрийг embedding вектор болгоод pgvector
+database-д бичнэ. Эх файлыг bucket-д хадгална.
+
+```
+файл ──► текст гаргах ──► chunk ──► embedding (DeepInfra, BAAI/bge-m3)
+  │                                     │
+  ▼                                     ▼
+bucket (эх файл)              pgvector: documents + chunks
+```
+
+**BACKEND** асуултад оруулсан файлуудаас хариулна (`POST /ask`). Discord bot-ын `/asuult`
+команд үүнийг дуудна.
+
+```
+асуулт ──► embedding ──► pgvector хайлт (similarity ≥ 0.50, дээд тал нь 5 chunk)
+                              │
+              chunk олдоогүй ─┴─ chunk олдсон
+                    │                 │
+          "мэдээлэл олдсонгүй"   system prompt + chunk-ууд + асуулт ──► OpenAI ──► хариулт
+```
+
+## Файлууд
+
+| Файл | Үүрэг |
+|---|---|
+| `src/rag_worker/extract.py` | Файлаас текст гаргана: `.txt`, `.md`, `.pdf`, `.docx` |
+| `src/rag_worker/chunker.py` | Текстийг chunk болгон хуваана |
+| `src/rag_worker/embedder.py` | Текстийг DeepInfra API-аар вектор болгоно (chunk болон асуулт) |
+| `src/rag_worker/storage.py` | Эх файлыг Railway bucket-д хадгална |
+| `src/rag_worker/db.py` | Хүснэгтүүд, database-д бичих |
+| `src/rag_worker/ingest.py` | WORKER-ийн урсгал |
+| `src/rag_worker/retrieve.py` | Асуулттай төстэй chunk-уудыг хайна |
+| `src/rag_worker/prompt.py` | System prompt, chunk-уудыг асуулттай нэгтгэх |
+| `src/rag_worker/generate.py` | OpenAI-ийн model-оор хариулт үүсгэнэ |
+| `src/rag_worker/rag.py` | BACKEND-ийн урсгал |
+| `src/rag_worker/api.py` | HTTP API: `GET /health`, `POST /ask` |
+| `src/rag_worker/cli.py` | `rag-worker` команд |
+
+## Database
+
+| Хүснэгт | Баганууд |
+|---|---|
+| `documents` | `title`, `tags`, `file_name`, `source_file_url`, `content_sha256`, `embedding_model` |
+| `chunks` | `document_id`, `chunk_index`, `content`, `embedding vector(1024)` |
+
+Нэг файл = `documents`-ийн нэг мөр, түүний chunk бүр = `chunks`-ийн нэг мөр. Гарчиг, tag,
+эх файлын хаягийг chunk бүрт давтахгүйн тулд хоёр хүснэгт болгосон.
+
+`source_file_url` нь `s3://<bucket>/rag/<hash>/<файлын нэр>` хэлбэртэй. Bucket нь private тул
+файлыг хэрэглэгчид өгөхдөө backend presigned URL үүсгэнэ.
+
+## Суулгах
+
+[uv](https://docs.astral.sh/uv/) хэрэгтэй.
+
+```bash
+cd rag-worker
+uv sync
+cp .env.example .env    # DATABASE_URL, DEEPINFRA_API_KEY, OPENAI_API_KEY, BUCKET_*-ийг бөглөнө
+uv run rag-worker migrate
+```
+
+## Backend: асуултад хариулах
+
+```bash
+# Терминалаас шууд асуух: хариулт болон ашигласан chunk-уудын similarity-г хэвлэнэ
+uv run rag-worker ask "Зоригийг хэрхэн хөгжүүлэх вэ?"
+
+# HTTP API-г асаах (анхдагч порт 8000, эсвэл PORT хувьсагч)
+uv run rag-worker serve
+curl -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"question": "Зоригийг хэрхэн хөгжүүлэх вэ?"}'
+```
+
+`POST /ask`-ийн хариу:
+
+```json
+{
+  "answer": "…",
+  "found": true,
+  "sources": [{ "title": "Building Everyday Bravery", "file_name": "R2504Q-PDF-ENG.PDF", "chunk_index": 2, "similarity": 0.6173 }]
+}
+```
+
+| Хувьсагч | Анхдагч | Тайлбар |
+|---|---|---|
+| `OPENAI_API_KEY` | | Хариулт үүсгэх model-ийн түлхүүр |
+| `OPENAI_MODEL` | `gpt-4.1` | Хариулт үүсгэх model |
+| `SIMILARITY_THRESHOLD` | `0.50` | Үүнээс бага similarity-тай chunk-ийг хэрэглэхгүй |
+| `TOP_K` | `5` | Model-д өгөх chunk-ийн дээд тоо |
+
+- Асуултыг chunk-уудтай ижил model-оор (`EMBEDDING_MODEL`) embedding болгоно. Model-ийг сольбол
+  бүх файлыг `ingest --force`-оор дахин оруулах хэрэгтэй.
+- Босгыг давсан chunk олдоогүй бол OpenAI-г дуудахгүй, "мэдээлэл олдсонгүй" гэж шууд хариулна.
+- System prompt нь `src/rag_worker/prompt.py`-д байгаа: зөвхөн өгөгдсөн chunk-уудад тулгуурлах,
+  асуултын хэлээр хариулах, Discord-д багтах урттай байх.
+- API нэвтрэлтгүй. Railway дээр public domain нээхгүй, зөвхөн private network-оор
+  (`http://rag-backend.railway.internal:8000`) bot дуудна.
+
+### Railway дээр
+
+`rag-backend` service: root directory `/rag-worker`, `Dockerfile`-оор build хийгдэж
+`rag-worker serve` ажиллана. Хувьсагчид: `DATABASE_URL` (pgvector-ийн private URL),
+`DEEPINFRA_API_KEY`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `PORT=8000`. Bot service-д
+`RAG_API_URL=http://rag-backend.railway.internal:8000` тавина.
+
+## Worker: файл оруулах
+
+```bash
+# Файл хэрхэн chunk болохыг харах (database, API ашиглахгүй)
+uv run rag-worker chunk docs/lesson-1.md --limit 3
+
+# Файлыг database-д оруулах
+uv run rag-worker ingest docs/lesson-1.md --title "Хичээл 1" --tag rag --tag хичээл
+
+# Олон файл нэг дор
+uv run rag-worker ingest docs/*.pdf --tag хичээл
+```
+
+Ижил агуулгатай файлыг дахин оруулахад алгасна (`content_sha256`-аар таньдаг). Дахин
+боловсруулах бол `--force`: хуучин мөрүүдийг устгаад шинээр бичнэ.
+
+## Chunk хэрхэн хуваагддаг вэ
+
+1. Текстийг бүтцээр нь задална: догол мөр → мөр → өгүүлбэр → үг. `CHUNK_SIZE`-д багтаж байгаа
+   хэсгийг цааш задлахгүй.
+2. Хэсгүүдийг `CHUNK_SIZE` (анхдагч 1200 тэмдэгт) хүртэл нийлүүлнэ.
+3. Зэргэлдээ chunk-ууд `CHUNK_OVERLAP` (анхдагч 200 тэмдэгт) хэмжээгээр давхцана.
+4. Markdown гарчиг (`# ...`) болон Word-ийн гарчиг шинэ chunk эхлүүлнэ, гарчиг өөрийн
+   тексттэйгээ хамт үлдэнэ.
+
+Хэмжээг token-оор биш тэмдэгтээр тоолно. `bge-m3` нэг оролтод 8192 token хүртэл авдаг тул
+1200 тэмдэгт үүнээс хол бага.
+
+## Тест
+
+```bash
+uv run pytest                    # database шаардахгүй тестүүд
+RUN_DB_TESTS=1 uv run pytest     # + жинхэнэ pgvector дээрх тестүүд
+```
+
+Database-ийн тестүүд `.env`-ийн `DATABASE_URL` руу холбогдоно. Тест бүр transaction дотор
+ажиллаад буцаагддаг (rollback) тул өгөгдөл үлдээхгүй. Embedding, bucket хоёрыг хуурамчаар
+орлуулдаг тул DeepInfra-ийн төлбөр гарахгүй.
