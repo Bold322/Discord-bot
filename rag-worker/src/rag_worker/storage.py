@@ -7,6 +7,7 @@ import re
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 
 from rag_worker.config import BucketSettings
 
@@ -18,6 +19,10 @@ def object_key(content_sha256: str, file_name: str) -> str:
     """
     safe_name = re.sub(r"[^\w.\-]+", "_", file_name).strip("_")[:150] or "file"
     return f"rag/{content_sha256[:16]}/{safe_name}"
+
+
+class StorageError(RuntimeError):
+    pass
 
 
 class Storage:
@@ -39,5 +44,8 @@ class Storage:
         Bucket нь private тул энэ хаяг шууд нээгдэхгүй: уншихдаа presigned URL үүсгэнэ.
         """
         content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
-        self._client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
+        try:
+            self._client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageError(f"Bucket руу хадгалж чадсангүй ({exc})") from exc
         return f"s3://{self._bucket}/{key}"

@@ -1,9 +1,9 @@
 import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { downloadDiscordAttachment } from './attachments.js';
 
 // Railway bucket (S3-compatible). Хувьсагчид тохируулаагүй бол хадгалалт унтраалттай.
 const { BUCKET_NAME, BUCKET_ENDPOINT, BUCKET_ACCESS_KEY_ID, BUCKET_SECRET_ACCESS_KEY } = process.env;
 const MAX_BYTES = Number(process.env.SPREADSHEET_MAX_MB ?? 25) * 1024 * 1024;
-const DISCORD_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
 
 export const storageEnabled = Boolean(BUCKET_NAME && BUCKET_ENDPOINT && BUCKET_ACCESS_KEY_ID && BUCKET_SECRET_ACCESS_KEY);
 
@@ -45,13 +45,8 @@ export async function putFile(key, data, name) {
 }
 
 /** Discord-ийн хавсралтыг татаж bucket-д хадгална. */
-export async function storeDiscordAttachment({ url, name, size }, key) {
-  const parsed = new URL(url);
-  if (parsed.protocol !== 'https:' || !DISCORD_HOSTS.has(parsed.hostname)) throw new Error(`Discord-ийн биш холбоос: ${parsed.hostname}`);
-  if (size > MAX_BYTES) throw new Error(`"${name}" хэт том (${(size / 1048576).toFixed(1)} MB)`);
-  const res = await fetch(parsed, { signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`"${name}" татаж чадсангүй (HTTP ${res.status})`);
-  return putFile(key, Buffer.from(await res.arrayBuffer()), name);
+export async function storeDiscordAttachment(attachment, key) {
+  return putFile(key, await downloadDiscordAttachment(attachment, MAX_BYTES), attachment.name);
 }
 
 /** Bucket доторх файлуудын жагсаалт (зам, хэмжээ, огноо). Агуулгыг буцаахгүй. */

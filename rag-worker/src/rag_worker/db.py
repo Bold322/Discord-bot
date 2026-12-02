@@ -61,9 +61,10 @@ def migrate(conn: psycopg.Connection, embedding_dim: int) -> None:
             conn.execute(statement)
 
 
-def find_document_id(conn: psycopg.Connection, content_sha256: str) -> int | None:
-    row = conn.execute("SELECT id FROM documents WHERE content_sha256 = %s", (content_sha256,)).fetchone()
-    return row[0] if row else None
+def find_document(conn: psycopg.Connection, content_sha256: str) -> tuple[int, str] | None:
+    """Ийм агуулгатай файл өмнө нь орсон бол (id, title)-ийг буцаана."""
+    row = conn.execute("SELECT id, title FROM documents WHERE content_sha256 = %s", (content_sha256,)).fetchone()
+    return (row[0], row[1]) if row else None
 
 
 def delete_document(conn: psycopg.Connection, document_id: int) -> None:

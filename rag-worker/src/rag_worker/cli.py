@@ -16,9 +16,9 @@ from rag_worker.config import ConfigError, Settings, load_settings
 from rag_worker.embedder import Embedder, EmbeddingError
 from rag_worker.extract import ExtractError, extract_text
 from rag_worker.generate import GenerationError
-from rag_worker.ingest import ingest_file
+from rag_worker.ingest import build_ingestor, ingest_file
 from rag_worker.rag import build_service
-from rag_worker.storage import Storage
+from rag_worker.storage import Storage, StorageError
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     ask = commands.add_parser("ask", help="Асуултад оруулсан файлуудаас хариулна (backend-ийн урсгалыг шууд ажиллуулна)")
     ask.add_argument("question")
 
-    serve = commands.add_parser("serve", help="Backend HTTP API-г ажиллуулна (POST /ask)")
+    serve = commands.add_parser("serve", help="Backend HTTP API-г ажиллуулна (POST /ask, POST /ingest)")
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
 
     args = parser.parse_args(argv)
@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.title and len(args.files) > 1:
             parser.error("--title-ийг нэг файлтай үед л хэрэглэнэ")
         return _ingest(settings, args.files, args.title, args.tags, args.force)
-    except (ConfigError, ExtractError, EmbeddingError, GenerationError, OSError, psycopg.Error) as exc:
+    except (ConfigError, ExtractError, EmbeddingError, GenerationError, StorageError, OSError, psycopg.Error) as exc:
         print(f"Алдаа: {exc}", file=sys.stderr)
         return 1
 
@@ -107,7 +107,7 @@ def _ingest(settings: Settings, files: list[Path], title: str | None, tags: list
                     chunk_overlap=settings.chunk_overlap,
                     force=force,
                 )
-            except (ExtractError, EmbeddingError, OSError) as exc:
+            except (ExtractError, EmbeddingError, StorageError, OSError) as exc:
                 failed += 1
                 print(f"✗ {path.name}: {exc}", file=sys.stderr)
                 continue
@@ -135,7 +135,9 @@ def _serve(settings: Settings, port: int) -> int:
 
     from rag_worker.api import create_app
 
-    app = create_app(build_service(settings))
+    # Bucket тохируулаагүй бол /ingest унтраалттай, /ask хэвээр ажиллана.
+    ingest = build_ingestor(settings) if settings.bucket else None
+    app = create_app(build_service(settings), ingest, max_upload_bytes=settings.max_upload_mb * 1024 * 1024)
     # host="" нь IPv4, IPv6 хоёуланг сонсоно: Railway-ийн private network аль алинаар нь холбогдож болно.
     uvicorn.run(app, host="", port=port, log_config=_LOGGING)
     return 0

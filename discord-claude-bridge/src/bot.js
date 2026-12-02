@@ -5,7 +5,11 @@ import { storageEnabled, objectKey, putFile, storeDiscordAttachment } from './st
 import { startApi } from './api.js';
 import { sttEnabled, transcribeAttachment } from './transcribe.js';
 import { ttsEnabled, synthesize } from './speech.js';
-import { ragEnabled, parseRagCommand, askRag, formatRagReply } from './rag.js';
+import {
+  ragEnabled, parseRagCommand, askRag, formatRagReply,
+  parseUploadCommand, canUpload, uploadToRag, formatUploadResult, UPLOAD_MAX_BYTES,
+} from './rag.js';
+import { downloadDiscordAttachment } from './attachments.js';
 
 const WATCH_CHANNEL_IDS = (process.env.WATCH_CHANNEL_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const TRIGGER_USER_IDS = (process.env.TRIGGER_USER_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -110,13 +114,18 @@ async function handleVoiceMessage(message, record, saved) {
   }
 }
 
+/**
+ * Мессежид хариулна (эхний хэсэг reply, дараагийнх нь энгийн мессеж). Текст доторх mention-ууд
+ * хэнийг ч дуудахгүй: model-ийн үүсгэсэн текст эсвэл файлын нэр @everyone агуулж болзошгүй.
+ */
+function replyNoPing(message, content, first = true) {
+  const payload = { content, allowedMentions: { parse: [], repliedUser: true } };
+  return first ? message.reply(payload) : message.channel.send(payload);
+}
+
 /** `/asuult <асуулт>`: оруулсан файлуудаас (RAG backend) хайж шууд хариулна. Claude-ийн дараалалд орохгүй. */
 async function handleRagQuestion(message, question) {
-  // Model-ийн үүсгэсэн текст @everyone зэрэг mention дуудахаас сэргийлнэ.
-  const send = (content, first = true) => {
-    const payload = { content, allowedMentions: { parse: [], repliedUser: true } };
-    return first ? message.reply(payload) : message.channel.send(payload);
-  };
+  const send = (content, first = true) => replyNoPing(message, content, first);
   if (!ragEnabled) {
     await send('`/asuult` идэвхгүй байна (RAG_API_URL тохируулаагүй).');
     return;
@@ -135,6 +144,51 @@ async function handleRagQuestion(message, question) {
   } catch (err) {
     console.error('[rag] failed:', err.message);
     await send('Уучлаарай, файлуудаас хайж хариулахад алдаа гарлаа.').catch(() => {});
+  }
+}
+
+/** `/file-up [гарчиг]` + хавсралт: файлыг RAG backend руу илгээж chunk, embedding хийлгэнэ. */
+async function handleFileUpload(message, title) {
+  const send = (content) => replyNoPing(message, content);
+  if (!ragEnabled) {
+    await send('`/file-up` идэвхгүй байна (RAG_API_URL тохируулаагүй).');
+    return;
+  }
+  if (!canUpload(message.author.id)) {
+    await send('Танд файл оруулах эрх алга.');
+    return;
+  }
+  const attachments = [...message.attachments.values()].map((a) => ({ name: a.name, url: a.url, size: a.size }));
+  if (!attachments.length) {
+    await send('Файлаа хавсаргаад `/file-up` гэж бичнэ үү (.pdf, .docx, .md, .txt). Ард нь гарчиг бичиж болно: `/file-up Хичээл 1`');
+    return;
+  }
+  await message.react('📥').catch(() => {});
+  const lines = [];
+  let added = 0;
+  for (const attachment of attachments) {
+    if (attachment.size > UPLOAD_MAX_BYTES) {
+      lines.push(`❌ \`${attachment.name}\`: хэт том байна (${(attachment.size / 1048576).toFixed(1)} MB, дээд хэмжээ ${UPLOAD_MAX_BYTES / 1048576} MB).`);
+      continue;
+    }
+    try {
+      const started = Date.now();
+      const data = await downloadDiscordAttachment(attachment, UPLOAD_MAX_BYTES);
+      // Гарчиг нэг файлд л хамаарна: олон файл бол тус бүр файлынхаа нэрээр гарчиглагдана.
+      const result = await uploadToRag({ data, name: attachment.name, title: attachments.length === 1 ? title : '' });
+      if (!result.skipped) added++;
+      lines.push(formatUploadResult(result));
+      console.log(`[rag] upload ${attachment.name} from ${message.author.username} → ${result.skipped ? 'skipped' : `${result.chunk_count} chunk`} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+    } catch (err) {
+      console.error(`[rag] upload ${attachment.name} failed:`, err.message);
+      // Backend-ийн тайлбар байвал (дэмжихгүй төрөл, текстгүй файл г.м.) түүнийг харуулна.
+      lines.push(`❌ \`${attachment.name}\`: ${err.userMessage ?? 'оруулж чадсангүй.'}`);
+    }
+  }
+  if (added) lines.push('', 'Одоо `/asuult`-аар энэ файлаас асууж болно.');
+  const parts = chunk(lines.join('\n'));
+  for (let i = 0; i < parts.length; i++) {
+    await replyNoPing(message, parts[i], i === 0).catch((err) => console.error('[rag] upload reply failed:', err.message));
   }
 }
 
@@ -173,6 +227,11 @@ client.on('messageCreate', async (message) => {
     const ragQuestion = parseRagCommand(prompt);
     if (ragQuestion !== null) {
       await handleRagQuestion(message, ragQuestion);
+      return;
+    }
+    const uploadTitle = parseUploadCommand(prompt);
+    if (uploadTitle !== null) {
+      await handleFileUpload(message, uploadTitle);
       return;
     }
     const files = spreadsheetAttachments(message);
@@ -254,7 +313,7 @@ client.once('clientReady', async () => {
   console.log(`   bucket storage: ${storageEnabled ? 'on' : 'off (BUCKET_* хувьсагч тохируулаагүй)'}`);
   console.log(`   voice → text: ${sttEnabled ? `on (Claude руу дамжуулах: ${VOICE_TO_CLAUDE ? 'on' : 'off'})` : 'off (ELEVENLABS_API_KEY тохируулаагүй)'}`);
   console.log(`   text → voice: ${ttsEnabled ? 'on' : 'off'}`);
-  console.log(`   /asuult (RAG): ${ragEnabled ? 'on' : 'off (RAG_API_URL тохируулаагүй)'}`);
+  console.log(`   /asuult, /file-up (RAG): ${ragEnabled ? 'on' : 'off (RAG_API_URL тохируулаагүй)'}`);
   for (const g of client.guilds.cache.values()) {
     const chans = g.channels.cache.filter((c) => c.isTextBased()).map((c) => `#${c.name}=${c.id}`).join(', ');
     console.log(`   in server "${g.name}" (${g.id}) text channels: ${chans}`);

@@ -13,8 +13,8 @@ database-д бичнэ. Эх файлыг bucket-д хадгална.
 bucket (эх файл)              pgvector: documents + chunks
 ```
 
-**BACKEND** асуултад оруулсан файлуудаас хариулна (`POST /ask`). Discord bot-ын `/asuult`
-команд үүнийг дуудна.
+**BACKEND** асуултад оруулсан файлуудаас хариулна (`POST /ask`), мөн файл хүлээн авч WORKER-ийн
+урсгалаар оруулна (`POST /ingest`). Discord bot-ын `/asuult`, `/file-up` командууд эдгээрийг дуудна.
 
 ```
 асуулт ──► embedding ──► pgvector хайлт (similarity ≥ 0.50, дээд тал нь 5 chunk)
@@ -38,7 +38,7 @@ bucket (эх файл)              pgvector: documents + chunks
 | `src/rag_worker/prompt.py` | System prompt, chunk-уудыг асуулттай нэгтгэх |
 | `src/rag_worker/generate.py` | OpenAI-ийн model-оор хариулт үүсгэнэ |
 | `src/rag_worker/rag.py` | BACKEND-ийн урсгал |
-| `src/rag_worker/api.py` | HTTP API: `GET /health`, `POST /ask` |
+| `src/rag_worker/api.py` | HTTP API: `GET /health`, `POST /ask`, `POST /ingest` |
 | `src/rag_worker/cli.py` | `rag-worker` команд |
 
 ## Database
@@ -92,6 +92,7 @@ curl -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"questi
 | `OPENAI_MODEL` | `gpt-4.1` | Хариулт үүсгэх model |
 | `SIMILARITY_THRESHOLD` | `0.50` | Үүнээс бага similarity-тай chunk-ийг хэрэглэхгүй |
 | `TOP_K` | `5` | Model-д өгөх chunk-ийн дээд тоо |
+| `MAX_UPLOAD_MB` | `25` | `POST /ingest`-ээр авах файлын дээд хэмжээ |
 
 - Асуултыг chunk-уудтай ижил model-оор (`EMBEDDING_MODEL`) embedding болгоно. Model-ийг сольбол
   бүх файлыг `ingest --force`-оор дахин оруулах хэрэгтэй.
@@ -101,11 +102,21 @@ curl -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"questi
 - API нэвтрэлтгүй. Railway дээр public domain нээхгүй, зөвхөн private network-оор
   (`http://rag-backend.railway.internal:8000`) bot дуудна.
 
+Файл оруулах (`ingest` командтай ижил урсгал, HTTP-ээр):
+
+```bash
+curl -X POST localhost:8000/ingest -F file=@docs/lesson-1.pdf -F title="Хичээл 1"
+# → {"file_name": "lesson-1.pdf", "title": "Хичээл 1", "document_id": 18, "chunk_count": 12, "skipped": false}
+```
+
+Дэмжихгүй төрөл эсвэл текстгүй файлд 400, хэт том файлд 413 буцаана (`detail`-д шалтгаан нь).
+`BUCKET_*` тохируулаагүй бол `/ingest` 503 буцаана, `/ask` хэвээр ажиллана.
+
 ### Railway дээр
 
 `rag-backend` service: root directory `/rag-worker`, `Dockerfile`-оор build хийгдэж
 `rag-worker serve` ажиллана. Хувьсагчид: `DATABASE_URL` (pgvector-ийн private URL),
-`DEEPINFRA_API_KEY`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `PORT=8000`. Bot service-д
+`DEEPINFRA_API_KEY`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `BUCKET_*` (файл оруулахад), `PORT=8000`. Bot service-д
 `RAG_API_URL=http://rag-backend.railway.internal:8000` тавина.
 
 ## Worker: файл оруулах

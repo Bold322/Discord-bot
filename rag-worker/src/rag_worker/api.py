@@ -2,23 +2,28 @@
 
     GET  /health  — амьд эсэх
     POST /ask     — {"question": "..."} → {"answer": "...", "found": true, "sources": [...]}
+    POST /ingest  — multipart: file (+ title) → chunk, embedding хийж database-д бичнэ
 
 Нэвтрэлтгүй тул зөвхөн Railway-ийн private network дотроос (Discord bot) дуудна:
-public domain бүү нээ, дуудлага бүр OpenAI-ийн төлбөртэй.
+public domain бүү нээ, дуудлага бүр OpenAI, DeepInfra-ийн төлбөртэй.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Annotated
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Form, HTTPException, UploadFile
 from pydantic import BaseModel, StringConstraints
 
 from rag_worker.embedder import EmbeddingError
+from rag_worker.extract import ExtractError
 from rag_worker.generate import GenerationError
+from rag_worker.ingest import IngestResult
 from rag_worker.rag import RagService
+from rag_worker.storage import StorageError
 
 logger = logging.getLogger("rag_worker.api")
 
@@ -40,7 +45,21 @@ class AskResponse(BaseModel):
     sources: list[Source]
 
 
-def create_app(rag: RagService) -> FastAPI:
+class IngestResponse(BaseModel):
+    file_name: str
+    title: str
+    document_id: int
+    chunk_count: int
+    skipped: bool  # ижил агуулгатай файл өмнө нь орсон
+
+
+def create_app(
+    rag: RagService,
+    ingest: Callable[[bytes, str, str | None], IngestResult] | None = None,
+    *,
+    max_upload_bytes: int = 25 * 1024 * 1024,
+) -> FastAPI:
+    """ingest өгөөгүй бол (bucket тохируулаагүй) /ingest 503 буцаана, /ask хэвээр ажиллана."""
     app = FastAPI(title="RAG backend")
 
     @app.get("/health")
@@ -69,6 +88,41 @@ def create_app(rag: RagService) -> FastAPI:
                 )
                 for chunk in answer.chunks
             ],
+        )
+
+    @app.post("/ingest")
+    def ingest_file(file: UploadFile, title: Annotated[str | None, Form()] = None) -> IngestResponse:
+        if ingest is None:
+            raise HTTPException(status_code=503, detail="Файл оруулах тохиргоо дутуу байна (BUCKET_* хувьсагчид)")
+
+        # Хязгаараас нэг byte илүү уншиж үзнэ: хэт том файлыг бүтнээр нь санах ойд ачаалахгүй.
+        data = file.file.read(max_upload_bytes + 1)
+        if len(data) > max_upload_bytes:
+            limit_mb = max_upload_bytes / (1024 * 1024)
+            raise HTTPException(status_code=413, detail=f"Файл хэт том байна (дээд хэмжээ {limit_mb:g} MB)")
+
+        try:
+            result = ingest(data, file.filename or "file", (title or "").strip() or None)
+        except ExtractError as exc:
+            # Файлын өөрийнх нь асуудал (дэмжихгүй төрөл, текстгүй): хэрэглэгчид шууд харуулж болох мессеж.
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (EmbeddingError, StorageError, psycopg.Error) as exc:
+            logger.exception("ingest failed")
+            raise HTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}") from exc
+
+        logger.info(
+            "ingest: %s → document %d, %d chunk%s",
+            result.file_name,
+            result.document_id,
+            result.chunk_count,
+            " (өмнө нь орсон, алгассан)" if result.skipped else "",
+        )
+        return IngestResponse(
+            file_name=result.file_name,
+            title=result.title,
+            document_id=result.document_id,
+            chunk_count=result.chunk_count,
+            skipped=result.skipped,
         )
 
     return app

@@ -78,6 +78,7 @@ def test_ingest_writes_document_chunks_and_source_file(conn, lesson):
     result = ingest(lesson, conn, storage, title="Хичээл 1", tags=["rag", "хичээл"])
 
     assert not result.skipped and result.chunk_count > 1
+    assert (result.file_name, result.title) == ("хичээл-1.md", "Хичээл 1")
     title, tags, source_file_url, model = conn.execute(
         "SELECT title, tags, source_file_url, embedding_model FROM documents WHERE id = %s", (result.document_id,)
     ).fetchone()
@@ -116,8 +117,9 @@ def test_same_file_is_skipped_unless_forced(conn, lesson):
     storage = FakeStorage()
     first = ingest(lesson, conn, storage)
 
-    again = ingest(lesson, conn, storage)
+    again = ingest(lesson, conn, storage, title="Өөр гарчиг")
     assert again.skipped and again.document_id == first.document_id
+    assert again.title == first.title == "хичээл-1", "алгассан үед өмнө хадгалагдсан гарчгийг буцаана"
 
     forced = ingest(lesson, conn, storage, force=True)
     assert not forced.skipped and forced.document_id != first.document_id
