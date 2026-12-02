@@ -28,14 +28,27 @@ function triggerIds() {
   return TRIGGER_USER_IDS.length ? TRIGGER_USER_IDS : [client.user.id];
 }
 
-function mentionsTrigger(message) {
-  return triggerIds().some((id) => message.mentions.users.has(id));
+/**
+ * Bot-ын өөрийн role-ийн ID. Discord bot бүрт түүнтэй ижил нэртэй role автоматаар үүсгэдэг тул
+ * хүмүүс `@` бичээд bot-ын оронд энэ role-ийг сонгох нь элбэг: үүнийг ч bot-ыг mention хийсэн гэж тооцно.
+ * Bot өөрөө trigger биш (TRIGGER_USER_IDS-д өөр хүн заасан) бол null.
+ */
+function botRoleId(message) {
+  if (!triggerIds().includes(client.user.id)) return null;
+  return message.guild?.members.me?.roles.botRole?.id ?? null;
 }
 
-function stripMentions(content) {
-  const ids = triggerIds();
-  let out = content;
-  for (const id of ids) out = out.replaceAll(`<@${id}>`, '').replaceAll(`<@!${id}>`, '');
+function mentionsTrigger(message) {
+  if (triggerIds().some((id) => message.mentions.users.has(id))) return true;
+  const roleId = botRoleId(message);
+  return roleId !== null && message.mentions.roles.has(roleId);
+}
+
+function stripMentions(message) {
+  let out = message.content;
+  for (const id of triggerIds()) out = out.replaceAll(`<@${id}>`, '').replaceAll(`<@!${id}>`, '');
+  const roleId = botRoleId(message);
+  if (roleId) out = out.replaceAll(`<@&${roleId}>`, '');
   return out.trim();
 }
 
@@ -156,7 +169,7 @@ client.on('messageCreate', async (message) => {
 
     if (!triggered) return;
 
-    const prompt = stripMentions(message.content);
+    const prompt = stripMentions(message);
     const ragQuestion = parseRagCommand(prompt);
     if (ragQuestion !== null) {
       await handleRagQuestion(message, ragQuestion);
@@ -245,6 +258,7 @@ client.once('clientReady', async () => {
   for (const g of client.guilds.cache.values()) {
     const chans = g.channels.cache.filter((c) => c.isTextBased()).map((c) => `#${c.name}=${c.id}`).join(', ');
     console.log(`   in server "${g.name}" (${g.id}) text channels: ${chans}`);
+    console.log(`   bot role in "${g.name}": ${g.members.me?.roles.botRole?.id ?? '(олдсонгүй)'}`);
   }
   if (client.guilds.cache.size === 0) console.warn('⚠️  Bot ямар ч серверт нэмэгдээгүй байна. OAuth2 invite URL-ээр нэмнэ үү.');
   for (const id of WATCH_CHANNEL_IDS) {

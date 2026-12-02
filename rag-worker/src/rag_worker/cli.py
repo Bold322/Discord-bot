@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from pathlib import Path
@@ -130,18 +131,44 @@ def _ask(settings: Settings, question: str) -> int:
 
 
 def _serve(settings: Settings, port: int) -> int:
-    import logging
-
     import uvicorn
 
     from rag_worker.api import create_app
 
-    # uvicorn зөвхөн өөрийн логийг тохируулдаг: API-ийн логийг (хайлтын similarity г.м.) харуулна.
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
     app = create_app(build_service(settings))
     # host="" нь IPv4, IPv6 хоёуланг сонсоно: Railway-ийн private network аль алинаар нь холбогдож болно.
-    uvicorn.run(app, host="", port=port)
+    uvicorn.run(app, host="", port=port, log_config=_LOGGING)
     return 0
+
+
+class _BelowWarning(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno < logging.WARNING
+
+
+# Энгийн логийг stdout руу, анхааруулга ба алдааг stderr руу бичнэ. Railway stderr-ийн мөр бүрийг
+# алдаа (улаан) гэж харуулдаг тул бүгдийг stderr руу бичвэл хэвийн лог алдаа мэт харагдана.
+_LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"below_warning": {"()": _BelowWarning}},
+    "formatters": {"plain": {"format": "%(levelname)s: %(message)s"}},
+    "handlers": {
+        "stdout": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "formatter": "plain",
+            "filters": ["below_warning"],
+        },
+        "stderr": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stderr",
+            "formatter": "plain",
+            "level": "WARNING",
+        },
+    },
+    "root": {"level": "INFO", "handlers": ["stdout", "stderr"]},
+}
 
 
 if __name__ == "__main__":
