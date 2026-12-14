@@ -39,6 +39,7 @@ bucket (эх файл)              pgvector: documents + chunks
 | `src/rag_worker/generate.py` | OpenAI-ийн model-оор хариулт үүсгэнэ |
 | `src/rag_worker/rag.py` | BACKEND-ийн урсгал |
 | `src/rag_worker/api.py` | HTTP API: `GET /health`, `POST /ask`, `POST /ingest` |
+| `src/rag_worker/mcp_server.py` | MCP server: мэдлэгийн санг Claude Code-д tool болгон өгнө |
 | `src/rag_worker/cli.py` | `rag-worker` команд |
 
 ## Database
@@ -146,6 +147,33 @@ uv run rag-worker ingest docs/*.pdf --tag хичээл
 
 Хэмжээг token-оор биш тэмдэгтээр тоолно. `bge-m3` нэг оролтод 8192 token хүртэл авдаг тул
 1200 тэмдэгт үүнээс хол бага.
+
+## MCP server: Claude Code-оос мэдлэгийн санг ашиглах
+
+`rag-worker mcp` нь мэдлэгийн санг MCP (stdio) server болгон ажиллуулна. Claude Code түүнийг өөрөө
+асааж, дараах tool-уудыг ашиглана:
+
+| Tool | Юу хийх | Төлбөр |
+|---|---|---|
+| `search_knowledge` | Асуулттай төстэй chunk-уудыг текстээр нь буцаана. Claude Code өөрөө хариулт бичнэ. `top_k` (1-20), `min_similarity` (анхдагч 0.50) өгч болно | DeepInfra embedding |
+| `ask_knowledge` | `/asuult`-тай яг ижил: chunk хайж OpenAI-аар хариулт үүсгэнэ | + OpenAI |
+| `add_document` | Local файлыг (абсолют зам) мэдлэгийн санд нэмнэ, `/file-up`-тай ижил | DeepInfra embedding |
+| `list_documents` | Оруулсан баримтууд, chunk-ийн тоотой нь | үнэгүй |
+
+Railway дээрх backend-ийг дамжихгүй: энэ Mac дээр ажиллаж, `.env`-ийн түлхүүрүүдээр pgvector,
+DeepInfra, OpenAI, bucket руу шууд холбогдоно. Тиймээс `.env` бөглөгдсөн байх ёстой.
+
+Claude Code-д бүх төсөл дээр ашиглахаар (user scope) нэмэх:
+
+```bash
+claude mcp add --scope user rag -- uv run --directory /Users/bold0322/Documents/Discord-bot/rag-worker rag-worker mcp
+```
+
+Дараа нь Claude Code-оо дахин нээгээд `/mcp`-ээр `rag` холбогдсон эсэхийг шалгана. Жишээ асуулт:
+«мэдлэгийн сангаас зоригийн тухай хайгаад хураангуйл», «ямар баримтууд орсон бэ?».
+Хасах бол `claude mcp remove --scope user rag`.
+
+`add_document`-аар нэмсэн файл Discord-ийн `/asuult`-ын хариултад шууд нөлөөлнө.
 
 ## Тест
 

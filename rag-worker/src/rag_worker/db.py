@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 import psycopg
 
@@ -59,6 +60,30 @@ def migrate(conn: psycopg.Connection, embedding_dim: int) -> None:
     with conn.transaction():
         for statement in statements:
             conn.execute(statement)
+
+
+@dataclass(frozen=True)
+class DocumentSummary:
+    id: int
+    title: str
+    file_name: str
+    tags: list[str]
+    chunk_count: int
+    created_at: datetime
+
+
+def list_documents(conn: psycopg.Connection) -> list[DocumentSummary]:
+    """Оруулсан бүх баримт, chunk-ийн тоотой нь, шинэ нь эхэндээ."""
+    rows = conn.execute(
+        """
+        SELECT d.id, d.title, d.file_name, d.tags, count(c.id), d.created_at
+        FROM documents d
+        LEFT JOIN chunks c ON c.document_id = d.id
+        GROUP BY d.id
+        ORDER BY d.created_at DESC, d.id DESC
+        """
+    ).fetchall()
+    return [DocumentSummary(*row) for row in rows]
 
 
 def find_document(conn: psycopg.Connection, content_sha256: str) -> tuple[int, str] | None:

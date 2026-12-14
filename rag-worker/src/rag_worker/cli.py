@@ -1,4 +1,4 @@
-"""Командын мөрийн хэрэгсэл: `rag-worker migrate | chunk | ingest | ask | serve`."""
+"""Командын мөрийн хэрэгсэл: `rag-worker migrate | chunk | ingest | ask | serve | mcp`."""
 
 from __future__ import annotations
 
@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     serve = commands.add_parser("serve", help="Backend HTTP API-г ажиллуулна (POST /ask, POST /ingest)")
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
 
+    commands.add_parser("mcp", help="MCP server-ийг stdio дээр ажиллуулна (Claude Code-д холбоход)")
+
     args = parser.parse_args(argv)
     try:
         settings = load_settings()
@@ -54,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
             return _ask(settings, args.question)
         if args.command == "serve":
             return _serve(settings, args.port)
+        if args.command == "mcp":
+            from rag_worker.mcp_server import run
+
+            run(settings)
+            return 0
         if args.title and len(args.files) > 1:
             parser.error("--title-ийг нэг файлтай үед л хэрэглэнэ")
         return _ingest(settings, args.files, args.title, args.tags, args.force)
