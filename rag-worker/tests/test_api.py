@@ -46,6 +46,19 @@ def test_ask_returns_answer_and_sources():
     assert service.questions == ["Зориг төрөлхийн үү?"], "асуултын эхэн, төгсгөлийн зай хасагдана"
 
 
+def test_ask_logs_question_and_result(caplog):
+    chunk = RetrievedChunk("Building Everyday Bravery", "R2504Q.PDF", 2, "chunk text", 0.61734)
+    service = FakeService(Answer("Хөгжүүлж болно.", found=True, chunks=[chunk, chunk]))
+
+    with caplog.at_level("INFO", logger="rag_worker.api"):
+        client_for(service).post("/ask", json={"question": "Зориг\nтөрөлхийн үү?"})
+
+    received, answered = [r.getMessage() for r in caplog.records]
+    assert received == "ask ← Зориг төрөлхийн үү?", "олон мөртэй асуулт нэг мөр болно"
+    assert answered.startswith("ask → олдсон, 2 chunk (similarity: 0.617, 0.617), ")
+    assert answered.endswith("эх сурвалж: Building Everyday Bravery"), "гарчиг давхардахгүй"
+
+
 def test_ask_rejects_empty_and_oversized_questions():
     service = FakeService()
     client = client_for(service)

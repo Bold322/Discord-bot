@@ -1,4 +1,4 @@
-"""Командын мөрийн хэрэгсэл: `rag-worker migrate | chunk | ingest | ask | serve | mcp`."""
+"""Командын мөрийн хэрэгсэл: `rag-worker migrate | chunk | ingest | ask | serve | mcp | mcp-token`."""
 
 from __future__ import annotations
 
@@ -43,7 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     serve = commands.add_parser("serve", help="Backend HTTP API-г ажиллуулна (POST /ask, POST /ingest)")
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
 
-    commands.add_parser("mcp", help="MCP server-ийг stdio дээр ажиллуулна (Claude Code-д холбоход)")
+    mcp = commands.add_parser("mcp", help="MCP server: stdio (энэ Mac) эсвэл --http (Railway, багийнханд)")
+    mcp.add_argument("--http", action="store_true", help="HTTP дээр, token-той, зөвхөн хайлт ба жагсаалт")
+    mcp.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+
+    token = commands.add_parser("mcp-token", help="Remote MCP-д шинэ хүний token үүсгэнэ")
+    token.add_argument("name", help="Хэнийх вэ (логт харагдана): үсэг, тоо, _ . -")
 
     args = parser.parse_args(argv)
     try:
@@ -57,10 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "serve":
             return _serve(settings, args.port)
         if args.command == "mcp":
-            from rag_worker.mcp_server import run
-
-            run(settings)
-            return 0
+            return _mcp(settings, args.http, args.port)
+        if args.command == "mcp-token":
+            return _mcp_token(args.name)
         if args.title and len(args.files) > 1:
             parser.error("--title-ийг нэг файлтай үед л хэрэглэнэ")
         return _ingest(settings, args.files, args.title, args.tags, args.force)
@@ -147,6 +151,31 @@ def _serve(settings: Settings, port: int) -> int:
     app = create_app(build_service(settings), ingest, max_upload_bytes=settings.max_upload_mb * 1024 * 1024)
     # host="" нь IPv4, IPv6 хоёуланг сонсоно: Railway-ийн private network аль алинаар нь холбогдож болно.
     uvicorn.run(app, host="", port=port, log_config=_LOGGING)
+    return 0
+
+
+def _mcp(settings: Settings, http: bool, port: int) -> int:
+    from rag_worker import mcp_server
+
+    if not http:
+        mcp_server.run_stdio(settings)
+        return 0
+
+    import uvicorn
+
+    uvicorn.run(mcp_server.http_app(settings), host="", port=port, log_config=_LOGGING)
+    return 0
+
+
+def _mcp_token(name: str) -> int:
+    from rag_worker import mcp_auth
+
+    if not mcp_auth.valid_name(name):
+        print("Алдаа: нэрэнд зөвхөн үсэг, тоо, _ . - (40 хүртэл тэмдэгт)", file=sys.stderr)
+        return 1
+    token = mcp_auth.new_token()
+    print(f"Token ({name}-д өгнө, дахин харагдахгүй):\n  {token}\n")
+    print(f"Railway rag-mcp-ийн MCP_TOKENS-д таслалаар нэмнэ:\n  {name}:{mcp_auth.token_hash(token)}")
     return 0
 
 

@@ -36,6 +36,7 @@ class Settings:
     similarity_threshold: float
     top_k: int
     max_upload_mb: int
+    mcp_tokens: str = ""  # remote MCP server-ийн token-ууд, `rag_worker.mcp_auth`-ийг үз
 
     def require_database_url(self) -> str:
         return _required("DATABASE_URL", self.database_url)
@@ -84,6 +85,7 @@ def load_settings() -> Settings:
         similarity_threshold=_float("SIMILARITY_THRESHOLD", 0.50),
         top_k=_int("TOP_K", 5),
         max_upload_mb=_int("MAX_UPLOAD_MB", 25),
+        mcp_tokens=env.get("MCP_TOKENS", "").strip(),
     )
 
 

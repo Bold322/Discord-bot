@@ -11,6 +11,7 @@ public domain бүү нээ, дуудлага бүр OpenAI, DeepInfra-ийн т
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Annotated
 
@@ -68,6 +69,8 @@ def create_app(
 
     @app.post("/ask")
     def ask(request: AskRequest) -> AskResponse:
+        logger.info("ask ← %s", _one_line(request.question))
+        started = time.monotonic()
         try:
             answer = rag.ask(request.question)
         except (EmbeddingError, GenerationError, psycopg.Error) as exc:
@@ -75,7 +78,15 @@ def create_app(
             raise HTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}") from exc
 
         similarities = ", ".join(f"{chunk.similarity:.3f}" for chunk in answer.chunks) or "-"
-        logger.info("ask: %d chunk (similarity: %s)", len(answer.chunks), similarities)
+        titles = ", ".join(dict.fromkeys(chunk.title for chunk in answer.chunks)) or "-"
+        logger.info(
+            "ask → %s, %d chunk (similarity: %s), %.1fs, эх сурвалж: %s",
+            "олдсон" if answer.found else "олдсонгүй",
+            len(answer.chunks),
+            similarities,
+            time.monotonic() - started,
+            titles,
+        )
         return AskResponse(
             answer=answer.text,
             found=answer.found,
@@ -101,6 +112,7 @@ def create_app(
             limit_mb = max_upload_bytes / (1024 * 1024)
             raise HTTPException(status_code=413, detail=f"Файл хэт том байна (дээд хэмжээ {limit_mb:g} MB)")
 
+        logger.info("ingest ← %s (%d KB)%s", file.filename, len(data) // 1024, f", гарчиг: {title.strip()}" if title and title.strip() else "")
         try:
             result = ingest(data, file.filename or "file", (title or "").strip() or None)
         except ExtractError as exc:
@@ -126,3 +138,9 @@ def create_app(
         )
 
     return app
+
+
+def _one_line(text: str, limit: int = 300) -> str:
+    """Логт нэг мөрөнд багтаана: олон мөртэй асуулт Railway-ийн логийг тасдахгүй."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"

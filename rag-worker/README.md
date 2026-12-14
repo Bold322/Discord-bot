@@ -150,30 +150,53 @@ uv run rag-worker ingest docs/*.pdf --tag хичээл
 
 ## MCP server: Claude Code-оос мэдлэгийн санг ашиглах
 
-`rag-worker mcp` нь мэдлэгийн санг MCP (stdio) server болгон ажиллуулна. Claude Code түүнийг өөрөө
-асааж, дараах tool-уудыг ашиглана:
+Мэдлэгийн санг Claude Code-д tool болгон өгнө. Хоёр хувилбартай:
+
+| | Хэнд | Tool-ууд | Хаана ажиллах |
+|---|---|---|---|
+| `rag-worker mcp` | Танд (admin) | бүх 4 | Таны Mac, `.env`-ийн түлхүүрүүдээр |
+| `rag-worker mcp --http` | Багийнханд | `search_knowledge`, `list_documents` | Railway `rag-mcp` service, хүн бүр өөрийн token-оор |
 
 | Tool | Юу хийх | Төлбөр |
 |---|---|---|
 | `search_knowledge` | Асуулттай төстэй chunk-уудыг текстээр нь буцаана. Claude Code өөрөө хариулт бичнэ. `top_k` (1-20), `min_similarity` (анхдагч 0.50) өгч болно | DeepInfra embedding |
-| `ask_knowledge` | `/asuult`-тай яг ижил: chunk хайж OpenAI-аар хариулт үүсгэнэ | + OpenAI |
-| `add_document` | Local файлыг (абсолют зам) мэдлэгийн санд нэмнэ, `/file-up`-тай ижил | DeepInfra embedding |
 | `list_documents` | Оруулсан баримтууд, chunk-ийн тоотой нь | үнэгүй |
+| `ask_knowledge` | `/asuult`-тай яг ижил: chunk хайж OpenAI-аар хариулт үүсгэнэ | + OpenAI |
+| `add_document` | Local файлыг (абсолют зам) мэдлэгийн санд нэмнэ, `/file-up`-тай ижил. Discord-ийн `/asuult`-ын хариултад шууд нөлөөлнө | DeepInfra embedding |
 
-Railway дээрх backend-ийг дамжихгүй: энэ Mac дээр ажиллаж, `.env`-ийн түлхүүрүүдээр pgvector,
-DeepInfra, OpenAI, bucket руу шууд холбогдоно. Тиймээс `.env` бөглөгдсөн байх ёстой.
-
-Claude Code-д бүх төсөл дээр ашиглахаар (user scope) нэмэх:
+### Өөрийн Mac дээр (бүх tool)
 
 ```bash
 claude mcp add --scope user rag -- uv run --directory /Users/bold0322/Documents/Discord-bot/rag-worker rag-worker mcp
 ```
 
-Дараа нь Claude Code-оо дахин нээгээд `/mcp`-ээр `rag` холбогдсон эсэхийг шалгана. Жишээ асуулт:
-«мэдлэгийн сангаас зоригийн тухай хайгаад хураангуйл», «ямар баримтууд орсон бэ?».
-Хасах бол `claude mcp remove --scope user rag`.
+Claude Code түүнийг өөрөө асаана. Railway-ээр дамжихгүй тул түүний лог дээр харагдахгүй.
 
-`add_document`-аар нэмсэн файл Discord-ийн `/asuult`-ын хариултад шууд нөлөөлнө.
+### Багийнхан (зөвхөн хайлт ба жагсаалт)
+
+Railway `rag-mcp` service нь `https://rag-mcp-production-937521df.up.railway.app/mcp` хаяг дээр ажиллана.
+Нууц түлхүүрүүдийг (`DATABASE_URL`, `DEEPINFRA_API_KEY`) `pgvector`, `rag-backend`-ээс reference-ээр авдаг.
+OpenAI key, bucket-ийн эрхгүй. `rag-backend` (`/ask`, `/ingest`) хаалттай хэвээр.
+
+**Шинэ хүн нэмэх:**
+
+```bash
+uv run rag-worker mcp-token dorj      # token + "dorj:<hash>" мөр хэвлэнэ
+```
+
+1. `dorj:<hash>` мөрийг Railway → `rag-mcp` → Variables → `MCP_TOKENS`-ийн төгсгөлд таслалаар нэмнэ
+   (`boldoo:<hash>,dorj:<hash>`). Service дахин асна.
+2. Token-ийг тэр хүнд нууцаар өгнө. Server зөвхөн hash-ийг хадгалдаг тул алдвал шинээр үүсгэнэ.
+3. Тэр хүн өөрийн Claude Code дээр:
+
+```bash
+claude mcp add --scope user --transport http rag https://rag-mcp-production-937521df.up.railway.app/mcp --header "Authorization: Bearer <token>"
+```
+
+**Хандалт цуцлах:** тэр хүний мөрийг `MCP_TOKENS`-оос хасна.
+
+Лог дээр хэн юу хайсан нь харагдана: `search ← [dorj] Зоригийг хэрхэн...`. Token-гүй хүсэлт 401 авна.
+Token-той хүн санд байгаа бүх баримтыг уншиж чадна: хувийн материал бүү оруул.
 
 ## Тест
 
