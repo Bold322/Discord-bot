@@ -1,0 +1,9 @@
+1. Database uusgene
+2. Bucket uusgene
+3. Backend worker system iig hiine
+
+4. Backend api iig hiine
+5. System prompt bichne
+6. Interface iig shiidne
+7. Augment hiih model songono, api key avna
+8. Generate hiij turshna

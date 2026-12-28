@@ -1,0 +1,10 @@
+[project]
+name = "cv-matcher"
+version = "0.1.0"
+description = "CV ↔ ажлын зар: 0-ээс сургасан transformer encoder-оор skill гаргаж, дутууг болон under/match/over дүгнэлтийг гаргана"
+requires-python = ">=3.12"
+dependencies = [
+    "torch>=2.16.0",
+    "sentencepiece>=0.2.3",
+    "numpy>=2.5.5",
+]

@@ -1,0 +1,9 @@
+Бат-Эрдэнэ — Senior Backend Developer
+Нийт 7 жилийн туршлагатай.
+Python ашиглан 7 жил ажилласан.
+Django, FastAPI дээр backend систем хөгжүүлсэн.
+PostgreSQL, Redis-ийг өдөр тутам ашигладаг.
+Docker болон AWS ашиглан 4 жил deploy хийсэн.
+Kafka дээр event-driven систем бүтээсэн.
+Ур чадвар: Git, Linux, REST API, React.
+МУИС-ийг Компьютерийн ухааны чиглэлээр төгссөн.

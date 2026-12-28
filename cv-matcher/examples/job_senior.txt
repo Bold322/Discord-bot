@@ -1,0 +1,6 @@
+Lead Platform Engineer
+Go дээр 5+ жилийн туршлагатай байх.
+Kubernetes, Terraform технологиудыг эзэмшсэн байх.
+Must have 3+ years of AWS.
+Hands-on experience with Kafka and Elasticsearch.
+Remote work available.

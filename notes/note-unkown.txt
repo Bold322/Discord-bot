@@ -1,0 +1,24 @@
+
+1. Custom BPE Tokenizer
+
+2. Special Tokens
+Эдгээр token нь бидний BERT-like model-д хэрэгтэй.
+
+3. Яагаад CLS болон SEP хэрэгтэй вэ?
+
+4. Dataset, DataLoader & Masked Language Modeling
+
+5. Embedding Layer
+
+6. Multi-Head Self-Attention
+Self-Attention яагаад хэрэгтэй вэ?
+
+7. Transformer Encoder Block
+
+8. MLM Prediction Head & Pretraining
+
+9. F1 Score гэж юу вэ?a
+
+10. Normalization
+
+

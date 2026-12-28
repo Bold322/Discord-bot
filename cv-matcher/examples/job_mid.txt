@@ -1,0 +1,6 @@
+Backend Developer (Senior)
+Python дээр 5+ жилийн туршлагатай байх.
+Шаардлага: Django, PostgreSQL, Docker
+Strong knowledge of REST API.
+Experience with Kubernetes is a plus.
+Цалин тохиролцоно.

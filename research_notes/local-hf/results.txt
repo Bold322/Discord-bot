@@ -1,0 +1,20 @@
+cv
+zangia n 363 tp/pred/gold 10 19 72 P=0.5263 R=0.1389 F1=0.2198 5.90s
+skillspan n 1814 tp/pred/gold 653 1010 939 P=0.6465 R=0.6954 F1=0.6701 18.07s
+bge
+mn→mn n 6 top1 5 top5 6 top5@0.50 6 ranks [2, 1, 1, 1, 1, 1]
+mn→en n 6 top1 6 top5 6 top5@0.50 6 ranks [1, 1, 1, 1, 1, 1]
+latin→both n 12 top1 4 top5 8 top5@0.50 0 ranks [5, 5, 1, 1, 1, 1, 10, 5, 11, 11, 2, 6]
+dim 1024 median_ms 8.81 absent_max [0.407926, 0.485959, 0.49996, 0.40867]
+e5
+mn→mn n 6 top1 2 top5 6 top5@0.50 6 ranks [3, 4, 3, 1, 1, 3]
+mn→en n 6 top1 4 top5 5 top5@0.50 5 ranks [1, 1, 1, 1, 9, 3]
+latin→both n 12 top1 2 top5 7 top5@0.50 7 ranks [9, 2, 2, 1, 8, 7, 3, 4, 9, 5, 1, 6]
+dim 384 median_ms 1.64 absent_max [0.778683, 0.799956, 0.810353, 0.835071]
+Сайн байна уу → сайн байна уу | audio=1.39s TTS=0.164s ASR=0.054s
+Өнөөдөр шинэ файл орууллаа → өнөөдрийн зугаалга бололтойонд л алга | audio=2.02s TTS=0.192s ASR=0.097s
+Мэдлэгийн сангаас хариулт олдсонгүй → макс энэ санамсаргүй танилцсан вэ | audio=2.67s TTS=0.243s ASR=0.122s
+
+Local baseline, cv-matcher/checkpoints/skill_tagger.pt, test split only, CPU
+zangia n 363 tp/pred/gold 55 82 72 P=0.6707 R=0.7639 F1=0.7143
+skillspan n 1814 tp/pred/gold 353 1044 939 P=0.3381 R=0.3759 F1=0.3560
