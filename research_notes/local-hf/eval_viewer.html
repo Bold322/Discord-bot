@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG туршилтын түүх</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc;
+  --accent: #2f5fd0; --accent-soft: #e8eefc; --ok: #1f7a4d; --warn: #9a6200; --bad: #b3261e; --dry: #6b6b66;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151513; --panel: #1e1e1c; --text: #ecece8; --muted: #a0a09a; --line: #34342f;
+    --accent: #8aa8f0; --accent-soft: #23304d; --ok: #6cc497; --warn: #e0b060; --bad: #f08a80; --dry: #a0a09a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+.meta { color: var(--muted); font-size: 12px; }
+.notice { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; margin: 12px 0; font-size: 13px; }
+.warn { background: transparent; border: 1px solid var(--warn); color: var(--warn); }
+nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 16px 0 12px; flex-wrap: wrap; }
+nav button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; color: var(--muted);
+  font: inherit; cursor: pointer; }
+nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; font-size: 13px; }
+.filters label { display: inline-flex; gap: 4px; align-items: center; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+tbody tr.clickable { cursor: pointer; }
+tbody tr.clickable:hover, tbody tr.selected { background: var(--accent-soft); }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 12px; border: 1px solid currentColor; white-space: nowrap; }
+.s-completed, .s-answered { color: var(--ok); } .s-partial, .s-not_found, .s-running { color: var(--warn); }
+.s-failed, .s-error, .s-interrupted { color: var(--bad); } .s-dry_run { color: var(--dry); }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+.card h3 { font-size: 14px; margin: 0 0 4px; }
+.answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+.answer.empty { color: var(--muted); font-style: italic; }
+.sources { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.sources li { padding: 3px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
+.sources .sim { font-family: var(--mono); }
+select { font: inherit; padding: 4px 6px; max-width: 100%; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.empty-state { color: var(--muted); padding: 24px; text-align: center; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+details summary { cursor: pointer; }
+.same { color: var(--ok); } .diff { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>BGE-M3 RAG туршилтын түүх</h1>
+  <div class="meta" id="meta"></div>
+  <div class="notice">
+    Ground truth байхгүй тул <b>accuracy тооцоогүй</b>. Оноо нь retrieval-ийн cosine similarity, хариултын зөв эсэхийн хэмжүүр биш.
+    Зөвхөн <span class="mono">runs.jsonl</span>-д бодитоор хадгалагдсан ажиллуулалт харагдана.
+    <span class="badge s-dry_run">dry_run</span> = OpenAI дуудаагүй, хариулт үүсгээгүй.
+  </div>
+  <div id="summary" class="panel"></div>
+  <div id="warnings"></div>
+
+  <div class="filters" id="filters"></div>
+  <nav role="tablist">
+    <button role="tab" data-tab="history" aria-selected="true">Түүх</button>
+    <button role="tab" data-tab="question" aria-selected="false">Асуултаар харьцуулах</button>
+    <button role="tab" data-tab="ab" aria-selected="false">Хоёр ажиллуулалт (A/B)</button>
+    <button role="tab" data-tab="bench" aria-selected="false">Retrieval benchmark</button>
+    <button role="tab" data-tab="imports" aria-selected="false">Импорт ба эх сурвалж</button>
+  </nav>
+  <section id="tab-bench" hidden></section>
+  <section id="tab-history"></section>
+  <section id="tab-question" hidden></section>
+  <section id="tab-ab" hidden></section>
+  <section id="tab-imports" hidden></section>
+</main>
+
+<script id="eval-data" type="application/json">/*__EVAL_DATA__*/null</script>
+<script>
+"use strict";
+// replaceChildren нь null-ийг "null" текст болгодог: нөхцөлт (cond ? el : null) хүүхдүүдийг шүүнэ.
+const nativeReplaceChildren = Element.prototype.replaceChildren;
+Element.prototype.replaceChildren = function (...children) {
+  return nativeReplaceChildren.apply(this, children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+};
+let DATA;
+try { DATA = JSON.parse(document.getElementById("eval-data").textContent); } catch (e) { DATA = null; }
+if (!DATA) DATA = { generated_at: null, source: null, runs: [],
+  warnings: ["Өгөгдөл алга: энэ бол template. eval_store.py render-ээр тайлан үүсгэнэ үү."] };
+
+// ---------- helpers ----------
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString("mn-MN", { hour12: false }) : "—";
+const fmtS = (s) => (s === null || s === undefined) ? "—" : `${Number(s).toFixed(2)}с`;
+const median = (xs) => { const a = xs.filter((x) => typeof x === "number").sort((x, y) => x - y);
+  if (!a.length) return null; const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+const badge = (status) => h("span", { class: `badge s-${status || "unknown"}` }, status || "?");
+const endpointSuffix = (run) => {
+  const e = run.generator?.endpoint; return e && e !== "api.openai.com" ? ` @ ${e}` : ""; };
+const modelKey = (run) => run.generator?.kind === "openai"
+  ? (run.generator.model || "openai:?") + endpointSuffix(run) : (run.generator?.kind || "?");
+const modelLabel = (run) => run.generator?.kind === "openai"
+  ? (run.generator.model || "?") + endpointSuffix(run) : `${run.generator?.kind || "?"} (model дуудаагүй)`;
+const runName = (run) => `${fmtTime(run.started_at)} · ${modelLabel(run)}${run.label ? " · " + run.label : ""}`;
+const normQ = (q) => (q || "").trim().replace(/\s+/g, " ");
+const sourceSig = (q) => (q.sources || []).map((s) => s.chunk_index).join(",");
+function counts(run) {
+  const c = { answered: 0, not_found: 0, dry_run: 0, error: 0 };
+  for (const q of run.questions || []) c[q.status] = (c[q.status] || 0) + 1;
+  return c;
+}
+
+const RUNS = [...(DATA.runs || [])].sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)));
+const MODELS = [...new Set(RUNS.map(modelKey))];
+const state = { models: new Set(MODELS), selectedRun: RUNS[0]?.run_id || null, question: null,
+  a: null, b: null, tab: "history" };
+const visibleRuns = () => RUNS.filter((r) => state.models.has(modelKey(r)));
+
+// ---------- header ----------
+document.getElementById("meta").textContent =
+  `${RUNS.length} ажиллуулалт · тайлан үүсгэсэн: ${fmtTime(DATA.generated_at)} · эх файл: ${DATA.source || "—"}`;
+const warnBox = document.getElementById("warnings");
+for (const w of DATA.warnings || []) warnBox.append(h("div", { class: "notice warn" }, w));
+
+// ---------- filters ----------
+function renderFilters() {
+  const box = document.getElementById("filters");
+  box.replaceChildren(h("span", { class: "meta" }, "Generator:"),
+    ...MODELS.map((m) => h("label", {},
+      h("input", { type: "checkbox", checked: state.models.has(m), onchange: (e) => {
+        e.target.checked ? state.models.add(m) : state.models.delete(m); renderAll(); } }),
+      `${m} (${RUNS.filter((r) => modelKey(r) === m).length})`)));
+  if (!MODELS.length) box.replaceChildren();
+}
+
+// ---------- history ----------
+function sourcesList(sources) {
+  if (!sources || !sources.length) return h("div", { class: "meta" }, "эх сурвалж олдоогүй");
+  return h("ol", { class: "sources" }, sources.map((s) =>
+    h("li", {}, h("span", { class: "sim" }, `#${s.chunk_index} · ${Number(s.similarity).toFixed(4)}`), " ",
+      h("span", { class: "meta" }, s.file_name || s.title || ""), s.preview ? h("div", {}, s.preview + "…") : null)));
+}
+function answerBlock(q) {
+  if (q.status === "dry_run") return h("div", { class: "answer empty" }, "Хариулт үүсгээгүй (dry-run, OpenAI дуудаагүй).");
+  if (q.status === "error") return h("div", { class: "answer empty" }, `Алдаа: ${q.error || "HTTP " + q.http_status}`);
+  if (!q.answer) return h("div", { class: "answer empty" }, "Хариулт хадгалагдаагүй.");
+  return h("div", { class: "answer" }, q.answer);
+}
+function questionTiming(q) {
+  const u = q.response_meta?.usage;
+  return `нийт ${fmtS(q.elapsed_s)}` + (q.status === "answered" && q.generate_s != null ? ` · generate ${fmtS(q.generate_s)}` : "") +
+    (u ? ` · token ${u.prompt_tokens ?? "?"}+${u.completion_tokens ?? "?"}` : "") +
+    (q.response_meta?.finish_reason ? ` · ${q.response_meta.finish_reason}` : "") +
+    (q.response_meta?.response_model ? ` · ${q.response_meta.response_model}` : "") +
+    (q.prompt_chars ? ` · prompt ${q.prompt_chars.system}+${q.prompt_chars.user} тэмдэгт` : "");
+}
+function runDetail(run) {
+  const kv = [
+    ["run_id", run.run_id], ["Төлөв", badge(run.status)], ["Тэмдэглэл", run.label || "—"],
+    ["Эхэлсэн / дууссан", `${fmtTime(run.started_at)} → ${fmtTime(run.finished_at)} (${fmtS(run.duration_s)})`],
+    ["Generator", modelLabel(run)], ["Embedding", `${run.embedding?.model || "?"} — ${run.embedding?.source || ""}`],
+    ["Retrieval", `босго ${run.retrieval?.threshold} · top_k ${run.retrieval?.top_k} · ${run.retrieval?.db} / ${run.retrieval?.schema} · ${run.retrieval?.chunk_count ?? "?"} chunk`],
+    ["Git", `${run.git?.branch || "?"} @ ${run.git?.commit || "?"}${run.git?.dirty ? " (uncommitted өөрчлөлттэй)" : ""}`],
+    ["Асуулт", `${(run.questions || []).length} / ${run.questions_planned ?? "?"}`],
+    ["Өгөгдлийн fingerprint", run.retrieval?.chunks_sha256 ? run.retrieval.chunks_sha256.slice(0, 16) + "…" : "хадгалагдаагүй"],
+    ["Corpus", run.corpus ? run.corpus.documents.map((d) => `${d.file_name} (${d.content_sha256.slice(0, 12)}…)`).join(", ") +
+      " · зөвшөөрсөн баримтаас өөр байхгүй (шалгасан)" : "шалгалт хадгалагдаагүй (хуучин run)"],
+    ["Generator тохиргоо", run.generator?.settings ? `${run.generator.sdk || ""} · timeout ${run.generator.settings.timeout_s}с · retry ${run.generator.settings.max_retries} · ${run.generator.settings.note}` : "—"],
+    ["System prompt sha256", run.prompt?.system_sha256 ? run.prompt.system_sha256.slice(0, 16) + "…" : "—"],
+    ["Ачаалал (эхэнд)", loadLine(run.load_before)],
+  ];
+  if (run.error) kv.push(["Алдаа", run.error]);
+  return h("div", { class: "panel" },
+    h("h2", { style: "margin-top:0" }, runName(run)),
+    h("dl", { class: "kv" }, kv.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    h("h2", {}, "Асуултууд"),
+    h("div", { class: "grid" }, (run.questions || []).map((q) => h("div", { class: "card" },
+      h("h3", {}, `${q.index}. ${q.question}`),
+      h("div", { class: "meta" }, badge(q.status), " ", questionTiming(q)),
+      answerBlock(q), sourcesList(q.sources)))));
+}
+function renderHistory() {
+  const box = document.getElementById("tab-history");
+  const runs = visibleRuns();
+  if (!runs.length) { box.replaceChildren(h("div", { class: "panel empty-state" },
+    RUNS.length ? "Шүүлтүүрт таарах ажиллуулалт алга." : "Хадгалсан ажиллуулалт алга. ask_local.py-г ажиллуулахад энд нэмэгдэнэ.")); return; }
+  if (!runs.some((r) => r.run_id === state.selectedRun)) state.selectedRun = runs[0].run_id;
+  const rows = runs.map((r) => {
+    const c = counts(r);
+    return h("tr", { class: "clickable" + (r.run_id === state.selectedRun ? " selected" : ""),
+      onclick: () => { state.selectedRun = r.run_id; renderHistory(); } },
+      h("td", {}, fmtTime(r.started_at)), h("td", {}, r.label || "—"), h("td", {}, modelLabel(r)),
+      h("td", { class: "num" }, `${(r.questions || []).length}/${r.questions_planned ?? "?"}`),
+      h("td", { class: "num" }, c.answered), h("td", { class: "num" }, c.not_found),
+      h("td", { class: "num" }, c.dry_run), h("td", { class: "num" }, c.error),
+      h("td", { class: "num" }, fmtS(median((r.questions || []).map((q) => q.elapsed_s)))),
+      h("td", { class: "num" }, fmtS(median((r.questions || []).filter((q) => q.status === "answered").map((q) => q.generate_s)))),
+      h("td", {}, badge(r.status)), h("td", { class: "mono" }, `${r.git?.commit || "?"}${r.git?.dirty ? "*" : ""}`));
+  });
+  box.replaceChildren(
+    h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Огноо", "Тэмдэглэл", "Generator", "Асуулт", "Хариулсан", "Олдоогүй", "Dry-run",
+        "Алдаа", "Медиан хугацаа", "Медиан generate", "Төлөв", "Git"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, rows))),
+    runDetail(runs.find((r) => r.run_id === state.selectedRun)));
+}
+
+// ---------- by question ----------
+function renderQuestion() {
+  const box = document.getElementById("tab-question");
+  const runs = visibleRuns();
+  const byQ = new Map();
+  for (const r of runs) for (const q of r.questions || []) {
+    const k = normQ(q.question); if (!byQ.has(k)) byQ.set(k, []); byQ.get(k).push({ run: r, q });
+  }
+  if (!byQ.size) { box.replaceChildren(h("div", { class: "panel empty-state" }, "Харьцуулах асуулт алга.")); return; }
+  const keys = [...byQ.keys()];
+  if (!byQ.has(state.question)) state.question = keys[0];
+  const items = byQ.get(state.question);
+  const sigs = new Set(items.filter((x) => x.q.status !== "error").map((x) => sourceSig(x.q)));
+  const withHash = items.filter((x) => x.q.prompt_sha256);
+  const promptHashes = new Set(withHash.map((x) => x.q.prompt_sha256.system + x.q.prompt_sha256.user));
+  const promptNote = !withHash.length ? "prompt hash хадгалагдаагүй"
+    : promptHashes.size === 1 ? `model-д өгсөн prompt ижил (${withHash.length}/${items.length} run-д hash бий)`
+    : `prompt ${promptHashes.size} өөр хувилбар — хариултыг шууд харьцуулахгүй`;
+  const models = new Set(items.map((x) => modelKey(x.run)));
+  const groups = new Map();
+  for (const x of items) { const m = modelLabel(x.run); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(x); }
+  box.replaceChildren(
+    h("div", { class: "row" }, h("label", {}, "Асуулт: ",
+      h("select", { onchange: (e) => { state.question = e.target.value; renderQuestion(); } },
+        keys.map((k) => h("option", { value: k, selected: k === state.question },
+          `${k} (${byQ.get(k).length} ажиллуулалт, ${new Set(byQ.get(k).map((x) => modelKey(x.run))).size} generator)`))))),
+    h("div", { class: "notice" }, `${items.length} ажиллуулалт · ${models.size} generator · татсан chunk-ийн дараалал: `,
+      sigs.size === 0 ? h("b", { class: "diff" }, "харьцуулах боломжгүй (бүгд алдаатай)") : sigs.size === 1 ? h("b", { class: "same" }, "бүгдэд ижил (хариултын ялгаа generator-оос үүдэлтэй)")
+                      : h("b", { class: "diff" }, `${sigs.size} өөр хувилбар (retrieval ялгаатай тул шууд харьцуулахад болгоомжтой)`),
+      " · ", h("span", { class: promptHashes.size > 1 ? "diff" : "" }, promptNote)),
+    ...[...groups.entries()].map(([m, xs]) => h("div", {},
+      h("h2", {}, `${m} · ${xs.length}`),
+      h("div", { class: "grid" }, xs.map(({ run, q }) => h("div", { class: "card" },
+        h("h3", {}, fmtTime(run.started_at) + (run.label ? ` · ${run.label}` : "")),
+        h("div", { class: "meta" }, badge(q.status), " ", questionTiming(q)),
+        answerBlock(q), sourcesList(q.sources)))))));
+}
+
+// ---------- A/B ----------
+function renderAB() {
+  const box = document.getElementById("tab-ab");
+  const runs = visibleRuns();
+  if (runs.length < 2) { box.replaceChildren(h("div", { class: "panel empty-state" }, "A/B харьцуулахад дор хаяж 2 ажиллуулалт хэрэгтэй.")); return; }
+  if (!runs.some((r) => r.run_id === state.a) || !runs.some((r) => r.run_id === state.b)) {
+    // Анхдагч: хамгийн сүүлийн амжилттай ажиллуулалт (B) ба өөр generator-той хамгийн сүүлийн амжилттай нь (A).
+    const ok = runs.filter((r) => r.status !== "failed" && r.status !== "running");
+    const pool = ok.length >= 2 ? ok : runs;
+    const b = pool[0];
+    const a = pool.find((r) => r !== b && modelKey(r) !== modelKey(b)) || pool.find((r) => r !== b);
+    state.a = a.run_id; state.b = b.run_id;
+  }
+  const pick = (which) => h("select", { onchange: (e) => { state[which] = e.target.value; renderAB(); } },
+    runs.map((r) => h("option", { value: r.run_id, selected: r.run_id === state[which] }, runName(r))));
+  const A = runs.find((r) => r.run_id === state.a), B = runs.find((r) => r.run_id === state.b);
+  const mapOf = (r) => new Map((r.questions || []).map((q) => [normQ(q.question), q]));
+  const ma = mapOf(A), mb = mapOf(B);
+  const shared = [...ma.keys()].filter((k) => mb.has(k));
+  const onlyA = [...ma.keys()].filter((k) => !mb.has(k)), onlyB = [...mb.keys()].filter((k) => !ma.has(k));
+  const cell = (q) => h("td", {}, h("div", { class: "meta" }, badge(q.status), " ", questionTiming(q)),
+    answerBlock(q), h("details", {}, h("summary", { class: "meta" }, `эх сурвалж (${(q.sources || []).length})`), sourcesList(q.sources)));
+  const rows = shared.map((k) => {
+    const qa = ma.get(k), qb = mb.get(k), same = sourceSig(qa) === sourceSig(qb);
+    const errored = qa.status === "error" || qb.status === "error";
+    const simB = new Map((qb.sources || []).map((s) => [s.chunk_index, s.similarity]));
+    const dsims = (qa.sources || []).filter((s) => simB.has(s.chunk_index)).map((s) => Math.abs(simB.get(s.chunk_index) - s.similarity));
+    return h("tr", {}, h("td", {}, k, h("div", { class: !errored && same ? "same meta" : "diff meta" },
+      errored ? "chunk харьцуулах боломжгүй (алдаа)" : same ? "chunk ижил"
+        : `chunk ялгаатай: [${sourceSig(qa) || "—"}] / [${sourceSig(qb) || "—"}]`),
+      dsims.length ? h("div", { class: "meta" }, `нийтлэг chunk-ийн онооны max |Δ| = ${Math.max(...dsims).toFixed(4)}`) : null,
+      qa.prompt_sha256 && qb.prompt_sha256 ? h("div", { class: qa.prompt_sha256.user === qb.prompt_sha256.user &&
+        qa.prompt_sha256.system === qb.prompt_sha256.system ? "same meta" : "diff meta" },
+        qa.prompt_sha256.user === qb.prompt_sha256.user && qa.prompt_sha256.system === qb.prompt_sha256.system
+          ? "prompt ижил" : "prompt ялгаатай") : null),
+      cell(qa), cell(qb));
+  });
+  const fa = A.retrieval?.chunks_sha256, fb = B.retrieval?.chunks_sha256;
+  const dataNote = fa && fb ? (fa === fb ? "Өгөгдөл: chunk fingerprint ижил." : "Өгөгдөл: chunk fingerprint ЯЛГААТАЙ — өөр өгөгдөл дээр ажилласан.")
+    : `Өгөгдөл: fingerprint ${fa ? "" : "A-д "}${fb ? "" : "B-д "}хадгалагдаагүй (chunk тоо ${A.retrieval?.chunk_count ?? "?"} / ${B.retrieval?.chunk_count ?? "?"}).`;
+  const cfgSame = ["threshold", "top_k", "db", "schema"].every((x) => A.retrieval?.[x] === B.retrieval?.[x]) &&
+    A.embedding?.source === B.embedding?.source;
+  box.replaceChildren(
+    h("div", { class: "row" }, h("label", {}, "A: ", pick("a")), h("label", {}, "B: ", pick("b"))),
+    h("div", { class: "notice" }, `Нийтлэг ${shared.length} асуулт` +
+      (onlyA.length ? ` · зөвхөн A-д ${onlyA.length}` : "") + (onlyB.length ? ` · зөвхөн B-д ${onlyB.length}` : "") +
+      `. Медиан хугацаа: A ${fmtS(median((A.questions || []).map((q) => q.elapsed_s)))}, B ${fmtS(median((B.questions || []).map((q) => q.elapsed_s)))}. `,
+      dataNote, " ", cfgSame ? "Embedding/retrieval тохиргоо ижил." : h("b", { class: "diff" }, "Embedding/retrieval тохиргоо ялгаатай."),
+      h("div", { class: "meta" }, `Ачаалал A: ${loadLine(A.load_before)}`),
+      h("div", { class: "meta" }, `Ачаалал B: ${loadLine(B.load_before)}`)),
+    shared.length ? h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Асуулт"), h("th", {}, `A · ${modelLabel(A)}`), h("th", {}, `B · ${modelLabel(B)}`))),
+      h("tbody", {}, rows))) : h("div", { class: "panel empty-state" }, "Нийтлэг асуулт алга."));
+}
+
+// ---------- summary ----------
+const IMPORTS = DATA.imports || [];
+const SOURCES = DATA.sources || [];
+function renderSummary() {
+  const generated = RUNS.filter((r) => (r.questions || []).some((q) => q.status === "answered"));
+  const dry = RUNS.filter((r) => r.generator?.kind === "capture");
+  const verified = IMPORTS.filter((i) => i.verification === "verified" && i.parse_status === "ok");
+  document.getElementById("summary").replaceChildren(
+    h("div", {}, h("b", {}, "Generator хариулт үүсгэсэн ажиллуулалт: "), String(generated.length),
+      generated.length ? "" : h("span", { class: "diff" }, " — одоогоор бодит хариулт хадгалагдаагүй (OpenAI/өөр загвар ажиллуулаагүй эсвэл хадгалалт нэмэхээс өмнө ажилласан)")),
+    h("div", {}, h("b", {}, "Dry-run (retrieval + prompt, хариултгүй): "), String(dry.length)),
+    h("div", {}, h("b", {}, "Импортолсон өмнөх бодит үр дүн: "),
+      `${IMPORTS.length} (баталгаажсан ${verified.length})`, IMPORTS.length ? " — «Импорт ба эх сурвалж» tab-д" : ""),
+    h("div", {}, h("b", {}, "Retrieval benchmark давталт: "), String((DATA.benchmarks || []).length),
+      ...(DATA.benchmarks || []).slice(-1).map((b) => {
+        const same = (b.models || []).find((m) => m.comparability.some((c) => c.item === "Загварын жин" && c.status === "ok"));
+        return same ? ` — сүүлийнх: baseline-тай ижил загвар (${same.label}) ${same.delta_vs_baseline &&
+          same.delta_vs_baseline.datasets.every((d) => !d.top1 && !d.top5 && !d.top5_at_050 && !d.rank_changes.length) &&
+          same.delta_vs_baseline.absent_max.every((x) => x === 0) ? "rank/оноогоор яг давтагдсан" : "baseline-аас зөрсөн"}` : "";
+      })),
+    generated.length ? null : h("div", { class: "meta" },
+      "Generator-ийн хариулт харьцуулахад дутуу: OPENAI_API_KEY-ээр хэрэглэгч өөрөө ажиллуулах (ask_local.py --generator openai), эсвэл локал LLM (одоогоор татагдаагүй)."));
+}
+
+// ---------- imports & sources ----------
+const VERIFY_TEXT = { verified: "эх файл импортолсон үеийнхтэй ижил", changed: "эх файл импортын дараа өөрчлөгдсөн",
+  missing: "эх файл олдохгүй байна" };
+const VERIFY_CLASS = { verified: "s-completed", changed: "s-partial", missing: "s-failed" };
+function importCard(rec) {
+  const src = rec.source || {};
+  const res = rec.result;
+  const kv = [
+    ["Төрөл", `${rec.kind} · хэсэг "${rec.section}"`], ["Загвар", rec.model || "тодорхойгүй"],
+    ["Эх файл", src.repo_path || src.path], ["sha256", (src.sha256 || "").slice(0, 16) + "…"],
+    ["Git", src.git_tracked ? `${src.git_commit} (${fmtTime(src.git_commit_date)})${src.modified_since_commit ? " · импортын үед commit-оос өөрчлөгдсөн байсан" : " · commit-той ижил"}` : "git-д бүртгэлгүй"],
+    ["Үүсгэсэн", rec.producer], ["Импортолсон", fmtTime(rec.imported_at)],
+    ["Баталгаажуулалт", h("span", {}, h("span", { class: `badge ${VERIFY_CLASS[rec.verification] || ""}` }, rec.verification || "?"),
+      " ", VERIFY_TEXT[rec.verification] || "")],
+    ["Задлалт", rec.parse_status === "ok" ? badge("completed") : h("span", {}, badge("error"), " ", rec.parse_error || "")],
+  ];
+  return h("div", { class: "card" },
+    h("h3", {}, "Retrieval benchmark (өмнөх бодит хэмжилт)"),
+    h("dl", { class: "kv" }, kv.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    h("div", { class: "notice" }, rec.notes || "",
+      " Энэ нь одоогийн FP32 + PDF туршилт биш; тоонуудыг шууд харьцуулахгүй."),
+    res ? h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Dataset", "n", "top1", "top5", "top5 ба ≥0.50", "Байрууд"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, res.datasets.map((d) => h("tr", {}, h("td", {}, d.name), h("td", { class: "num" }, d.n),
+        h("td", { class: "num" }, `${d.top1}/${d.n}`), h("td", { class: "num" }, `${d.top5}/${d.n}`),
+        h("td", { class: "num" }, `${d.top5_at_050}/${d.n}`), h("td", { class: "mono" }, d.ranks.join(", ")))))))
+      : h("div", { class: "answer empty" }, "Задлагдсан тоо алга (задлалт амжилтгүй тул тоо харуулахгүй)."),
+    res ? h("div", { class: "meta" }, `dim ${res.dim} · асуултын медиан ${res.median_query_ms} мс · хариултгүй асуултын дээд оноо [${res.absent_max.join(", ")}]`) : null,
+    h("details", {}, h("summary", { class: "meta" }, "Эх мөрүүд"),
+      h("pre", { class: "mono", style: "white-space:pre-wrap" }, (res?.raw_lines || []).join("\n") || "—")));
+}
+function renderImports() {
+  const box = document.getElementById("tab-imports");
+  const STATUS = { found: "s-completed", empty: "s-partial", no_results: "s-partial", not_raw: "s-dry_run",
+    out_of_scope: "s-dry_run", not_saved: "s-failed", missing: "s-failed" };
+  box.replaceChildren(
+    h("h2", {}, `Импортолсон үр дүн (${IMPORTS.length})`),
+    IMPORTS.length ? h("div", { style: "display:grid;gap:12px" }, IMPORTS.map(importCard))
+                   : h("div", { class: "panel empty-state" }, "Импортолсон үр дүн алга."),
+    h("h2", {}, "Хайсан эх сурвалжууд"),
+    SOURCES.length ? h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Зам", "Төрөл", "Төлөв", "Тайлбар"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, SOURCES.map((s) => h("tr", {}, h("td", { class: "mono" }, s.path), h("td", {}, s.kind),
+        h("td", {}, h("span", { class: `badge ${STATUS[s.status] || ""}` }, s.status)), h("td", {}, s.note))))))
+      : h("div", { class: "panel empty-state" }, "Эх сурвалжийн жагсаалт үүсгээгүй (repo-гүй render)."));
+}
+
+// ---------- tabs ----------
+for (const btn of document.querySelectorAll("nav button")) btn.addEventListener("click", () => {
+  state.tab = btn.dataset.tab;
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", String(b === btn));
+  for (const s of ["history", "question", "ab", "bench", "imports"]) document.getElementById("tab-" + s).hidden = s !== state.tab;
+});
+
+// ---------- retrieval benchmark ----------
+const BENCH = [...(DATA.benchmarks || [])].sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)));
+const CHECK_CLASS = { ok: "s-completed", ok_reported: "s-completed", differs: "s-partial", not_comparable: "s-failed",
+  unknown: "s-partial", missing: "s-failed" };
+const CHECK_TEXT = { ok: "ижил (шалгасан)", ok_reported: "ижил (baseline талыг тайлан/скриптээс)", differs: "ялгаатай",
+  not_comparable: "харьцуулах боломжгүй", unknown: "тодорхойгүй", missing: "алга" };
+const signed = (x, digits = 0) => (x > 0 ? "+" : "") + (digits ? Number(x).toFixed(digits) : x);
+function loadLine(l) {
+  if (!l) return "хадгалагдаагүй";
+  return `load avg ${l.loadavg.join(" / ")} (${l.ncpu ?? "?"} цөм) · чөлөөт санах ой ${l.memory_free_pct ?? "?"}%` +
+    (l.blender_processes?.length ? ` · Blender: ${l.blender_processes.join(", ")}` : " · Blender алга") +
+    ` · CPU тэргүүлэгч: ${(l.top || []).map((t) => `${t.name} ${t.cpu_pct}%`).join(", ")}`;
+}
+function renderBench() {
+  const box = document.getElementById("tab-bench");
+  if (!BENCH.length) { box.replaceChildren(h("div", { class: "panel empty-state" }, "Benchmark давталт хадгалагдаагүй. rerun_benchmark.py-г ажиллуулна.")); return; }
+  if (!BENCH.some((b) => b.run_id === state.bench)) state.bench = BENCH[0].run_id;
+  const r = BENCH.find((b) => b.run_id === state.bench);
+  const base = r.baseline?.result || null;
+  const models = r.models || [];
+  const anyBlender = [r.load_before, r.load_after, ...models.flatMap((m) => m.repeats.flatMap((x) => [x.load_before, x.load_after]))]
+    .some((l) => l?.blender_processes?.length);
+
+  const metricRows = [];
+  for (const name of (base || models[0]?.result)?.datasets.map((d) => d.name) || []) {
+    for (const key of ["top1", "top5", "top5_at_050"]) {
+      const b = base?.datasets.find((d) => d.name === name);
+      const cells = models.map((m) => {
+        const d = m.result.datasets.find((x) => x.name === name);
+        const delta = b ? d[key] - b[key] : null;
+        return [h("td", { class: "num" }, `${d[key]}/${d.n}`),
+          h("td", { class: "num " + (delta ? "diff" : "same") }, delta === null ? "—" : signed(delta))];
+      });
+      metricRows.push(h("tr", {}, h("td", {}, name), h("td", {}, key === "top5_at_050" ? "top5 ба ≥0.50" : key),
+        h("td", { class: "num" }, b ? `${b[key]}/${b.n}` : "—"), ...cells.flat()));
+    }
+  }
+  const absentRow = h("tr", {}, h("td", {}, "хариултгүй 4"), h("td", {}, "дээд оноо (бага нь сайн)"),
+    h("td", { class: "mono" }, base ? base.absent_max.join(", ") : "—"),
+    ...models.flatMap((m) => [h("td", { class: "mono" }, m.result.absent_max.join(", ")),
+      h("td", { class: "mono" }, m.delta_vs_baseline ? m.delta_vs_baseline.absent_max.map((x) => signed(x, 6)).join(", ") : "—")]));
+
+  const cases = r.protocol?.cases || [];
+  const rankRows = [];
+  const spec = { "mn→mn": [0, "query_cyrillic"], "mn→en": [6, "query_cyrillic"], "latin→both": [0, "query_latin"] };
+  for (const [name, [offset, col]] of Object.entries(spec)) {
+    const bd = base?.datasets.find((d) => d.name === name);
+    const md = models.map((m) => m.result.datasets.find((d) => d.name === name));
+    if (!md[0]) continue;
+    md[0].ranks.forEach((_, i) => {
+      const ranks = md.map((d) => d.ranks[i]);
+      const changed = bd ? ranks.some((x) => x !== bd.ranks[i]) : false;
+      rankRows.push(h("tr", { class: changed ? "diff" : "" }, h("td", {}, name),
+        h("td", {}, cases[offset + i]?.[col] || `#${offset + i}`),
+        h("td", { class: "num" }, bd ? bd.ranks[i] : "—"), ...ranks.map((x) => h("td", { class: "num" }, x))));
+    });
+  }
+  const timingRows = models.length ? models[0].repeats.map((_, i) => h("tr", {}, h("td", { class: "num" }, i + 1),
+    ...models.map((m) => { const x = m.repeats.find((y) => y.repeat === i + 1);
+      return h("td", { class: "num" }, x ? `${x.median_ms} мс` : "—"); }),
+    models.length === 2 ? h("td", { class: "num" }, (() => {
+      const a = models[0].repeats.find((y) => y.repeat === i + 1), b = models[1].repeats.find((y) => y.repeat === i + 1);
+      return a && b ? `${(b.median_ms / a.median_ms).toFixed(2)}×` : "—"; })()) : null,
+    h("td", { class: "meta" }, models.map((m) => { const x = m.repeats.find((y) => y.repeat === i + 1);
+      return x ? `${m.label}: load ${x.load_before.loadavg[0]}→${x.load_after.loadavg[0]}` : ""; }).join(" · ")))) : [];
+
+  box.replaceChildren(
+    BENCH.length > 1 ? h("div", { class: "row" }, h("label", {}, "Давталт: ",
+      h("select", { onchange: (e) => { state.bench = e.target.value; renderBench(); } },
+        BENCH.map((b) => h("option", { value: b.run_id, selected: b.run_id === state.bench }, `${fmtTime(b.started_at)} · ${b.label || b.run_id}`))))) : null,
+    h("div", { class: "panel" },
+      h("h2", { style: "margin-top:0" }, `${fmtTime(r.started_at)} · ${r.label || r.run_id}`),
+      h("dl", { class: "kv" }, [
+        ["Төлөв", badge(r.status)], ["Хугацаа", `${fmtTime(r.started_at)} → ${fmtTime(r.finished_at)} (${fmtS(r.duration_s)})`],
+        ["Протокол", `${r.protocol?.code} · ${r.protocol?.function} · ${cases.length} баримт/асуулт, ${(r.protocol?.absent || []).length} хариултгүй · ${r.protocol?.repeats} давталт (${r.protocol?.order})`],
+        ["Орчин", `onnxruntime ${r.environment?.onnxruntime} · tokenizers ${r.environment?.tokenizers} · numpy ${r.environment?.numpy} · Python ${r.environment?.python} · ${r.environment?.cpu} · ${r.environment?.provider}, ${r.environment?.intra_op_num_threads} урсгал`],
+        ["Baseline", r.baseline ? `${r.baseline.source} @ ${r.baseline.git_commit} (${fmtTime(r.baseline.measured_at)}) · ${r.baseline.model} · ачаалал: хадгалагдаагүй` : "алга"],
+        ["Загварууд", h("div", {}, models.map((m) => h("div", { class: "mono" }, `${m.label}: ${m.source} · sha256 ${Object.entries(m.sha256).map(([k, v]) => `${k}=${v.slice(0, 12)}…`).join(", ")} · давталтаар тогтвортой: ${m.deterministic_across_repeats ? "тийм" : "ҮГҮЙ"}`)))],
+        ["Ачаалал (эхэнд)", loadLine(r.load_before)], ["Ачаалал (төгсгөлд)", loadLine(r.load_after)],
+      ].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))),
+    anyBlender ? h("div", { class: "notice warn" }, "Хэмжилтийн үеэр Blender (render) болон бусад ачаалал ажиллаж байсан. Хугацааг зөвхөн энэ сессийн загваруудыг хооронд нь харьцуулахад ашиглана; rank/оноо ачааллаас хамаарахгүй (давталт бүрт ижил).") : null,
+    h("h2", {}, "Харьцуулж болох эсэх"),
+    h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Загвар", "Зүйл", "Төлөв", "Нотолгоо"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, models.flatMap((m) => m.comparability.map((c) => h("tr", {}, h("td", {}, m.label), h("td", {}, c.item),
+        h("td", {}, h("span", { class: `badge ${CHECK_CLASS[c.status] || ""}` }, CHECK_TEXT[c.status] || c.status)),
+        h("td", { class: "meta" }, c.evidence))))))),
+    h("h2", {}, "Metrics: baseline ба одоо"),
+    h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Dataset"), h("th", {}, "Хэмжүүр"), h("th", {}, "Baseline (results.txt)"),
+        ...models.flatMap((m) => [h("th", {}, `${m.label} одоо`), h("th", {}, `Δ ${m.label}`)]))),
+      h("tbody", {}, metricRows, absentRow))),
+    h("h2", {}, "Асуулт тус бүрийн зөв баримтын байр (1 = хамгийн дээр)"),
+    h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Dataset"), h("th", {}, "Асуулт (нийлэг)"), h("th", {}, "Baseline"),
+        ...models.map((m) => h("th", {}, m.label)))),
+      h("tbody", {}, rankRows))),
+    h("h2", {}, "Асуултын вектор үүсгэх медиан хугацаа"),
+    h("div", { class: "notice" }, `Baseline: ${base ? base.median_query_ms + " мс" : "—"} — хэмжсэн үеийн ачаалал хадгалагдаагүй тул доорхтой шууд харьцуулахгүй.`),
+    h("div", { class: "panel table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Давталт"), ...models.map((m) => h("th", {}, m.label)),
+        models.length === 2 ? h("th", {}, `${models[1].label}/${models[0].label}`) : null, h("th", {}, "Ачаалал (1 мин)"))),
+      h("tbody", {}, timingRows))),
+    h("details", {}, h("summary", { class: "meta" }, "Эх гаралт (benchmark.retrieve)"),
+      ...models.map((m) => h("pre", { class: "mono", style: "white-space:pre-wrap" }, `# ${m.label}\n` + m.repeats.map((x) => `## давталт ${x.repeat}\n${x.raw}`).join("\n")))));
+}
+
+function renderAll() { renderSummary(); renderFilters(); renderHistory(); renderQuestion(); renderAB(); renderBench(); renderImports(); }
+renderAll();
+</script>
+</body>
+</html>
